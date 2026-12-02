@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
+import { ConnectionGate, clientIp } from "./gate";
 import { Hub, type Connection } from "./hub";
 import { createEventSender, integrationRouter } from "./integration";
 
@@ -17,6 +18,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIR = resolve(process.env.CLIENT_DIR ?? resolve(here, "../../client/dist"));
 
 const hub = new Hub(undefined, undefined, createEventSender(process.env.INTEGRATION_WEBHOOK_SECRET));
+hub.maxPlayers = Number(process.env.MAX_PLAYERS) || 500;
+hub.throttleLobby(250);
+/** Hinter einem Reverse Proxy steht die Adresse des Besuchers in X-Forwarded-For. */
+const TRUST_PROXY = process.env.TRUST_PROXY === "1";
+const gate = new ConnectionGate(Number(process.env.MAX_CONNECTIONS_PER_IP) || 0);
 
 const app = express();
 app.disable("x-powered-by");
@@ -48,7 +54,9 @@ app.use(BASE_PATH || "/", site);
 const server = createServer(app);
 const wss = new WebSocketServer({ server, path: `${BASE_PATH}/ws`, maxPayload: 16 * 1024 });
 
-wss.on("connection", (socket) => {
+wss.on("connection", (socket, req) => {
+  const ip = clientIp(req, TRUST_PROXY);
+  if (!gate.enter(ip)) return socket.close(1013, "Zu viele Verbindungen");
   const conn: Connection = {
     send(message: ServerMessage) {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -78,6 +86,7 @@ wss.on("connection", (socket) => {
   });
 
   socket.on("close", () => {
+    gate.leave(ip);
     clearInterval(refill);
     clearInterval(ping);
     if (player) hub.disconnect(player, conn);

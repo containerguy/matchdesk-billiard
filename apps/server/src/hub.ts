@@ -105,6 +105,13 @@ export class Hub {
   private byToken = new Map<string, Player>();
   private tables = new Map<string, Table>();
   private seatTokens = new Map<string, { tableId: string; seat: Seat }>();
+  /** Jede Verbindung gehört zu höchstens einem Spieler. */
+  private byConn = new WeakMap<Connection, Player>();
+  /** Obergrenze für bekannte Spieler (verbundene und kürzlich getrennte). */
+  maxPlayers = 500;
+  private lobbyEveryMs = 0;
+  private lobbySentAt = 0;
+  private lobbyTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private now: () => number = Date.now,
@@ -122,6 +129,13 @@ export class Hub {
       conn.send({ t: "error", message: "Der Platz-Link ist ungültig oder abgelaufen" });
       return null;
     }
+    // Ein zweites "hello" auf derselben Verbindung legt keinen weiteren Spieler an;
+    // mit gültigem Platz-Link setzt es den bekannten Spieler nur (wieder) an seinen Tisch.
+    const known = this.byConn.get(conn);
+    if (known) {
+      if (claim) this.claimSeat(known, claim);
+      return known;
+    }
     const player = this.greet(conn, claim ? this.reservedName(claim) : name, token);
     if (player && claim) this.claimSeat(player, claim);
     return player;
@@ -137,6 +151,7 @@ export class Hub {
     if (existing) {
       if (existing.conn && existing.conn !== conn) existing.conn.send({ t: "error", message: "In einem anderen Fenster angemeldet" });
       existing.conn = conn;
+      this.byConn.set(conn, existing);
       existing.disconnectedAt = null;
       if (clean) existing.name = clean;
       conn.send({ t: "welcome", playerId: existing.id, token: existing.token, name: existing.name });
@@ -151,6 +166,10 @@ export class Hub {
       conn.send({ t: "error", message: "Bitte einen Namen eingeben" });
       return null;
     }
+    if (!this.makeRoom()) {
+      conn.send({ t: "error", message: "Der Server ist gerade voll, bitte später noch einmal versuchen" });
+      return null;
+    }
     const player: Player = {
       id: randomBytes(8).toString("hex"),
       token: randomBytes(24).toString("base64url"),
@@ -161,10 +180,23 @@ export class Hub {
     };
     this.players.set(player.id, player);
     this.byToken.set(player.token, player);
+    this.byConn.set(conn, player);
     conn.send({ t: "welcome", playerId: player.id, token: player.token, name: player.name });
     conn.send({ t: "table", table: null });
     this.broadcastLobby();
     return player;
+  }
+
+  /** Schafft Platz für einen neuen Spieler; getrennte Spieler ohne Tisch weichen zuerst (älteste zuerst). */
+  private makeRoom(): boolean {
+    if (this.players.size < this.maxPlayers) return true;
+    for (const p of [...this.players.values()]) {
+      if (p.conn || p.tableId) continue;
+      this.players.delete(p.id);
+      this.byToken.delete(p.token);
+      if (this.players.size < this.maxPlayers) return true;
+    }
+    return false;
   }
 
   handle(player: Player, msg: ClientMessage) {
@@ -573,7 +605,28 @@ export class Hub {
     p.conn?.send({ t: "lobby", ...this.lobbySnapshot() });
   }
 
+  /**
+   * Bündelt Lobby-Rundsendungen: höchstens eine je `ms`. Ohne Bündelung (0, Standard) geht jede
+   * Änderung sofort an alle, was bei vielen Anmeldungen in kurzer Zeit quadratisch viele Daten erzeugt.
+   */
+  throttleLobby(ms: number) {
+    this.lobbyEveryMs = ms;
+  }
+
   private broadcastLobby() {
+    if (this.lobbyEveryMs <= 0) return this.flushLobby();
+    if (this.lobbyTimer) return;
+    const wait = this.lobbySentAt + this.lobbyEveryMs - Date.now();
+    if (wait <= 0) return this.flushLobby();
+    this.lobbyTimer = setTimeout(() => {
+      this.lobbyTimer = null;
+      this.flushLobby();
+    }, wait);
+    this.lobbyTimer.unref?.();
+  }
+
+  private flushLobby() {
+    this.lobbySentAt = Date.now();
     const snap = this.lobbySnapshot();
     for (const p of this.players.values()) p.conn?.send({ t: "lobby", ...snap });
   }

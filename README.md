@@ -91,6 +91,9 @@ Eine Partie gegen den Computer braucht keine Schnittstelle: `?embed=1&solo=easy|
 | `INTEGRATION_API_KEY` | Schlüssel für `Authorization: Bearer …`; ohne ihn ist die Schnittstelle aus |
 | `INTEGRATION_WEBHOOK_SECRET` | Geheimnis für die HMAC-Signatur der Ereignisse an die Plattform |
 | `FRAME_ANCESTORS` | wer das Spiel einbetten darf (CSP `frame-ancestors`), Standard `'self'` |
+| `MAX_PLAYERS` | Obergrenze für gleichzeitig bekannte Spieler, Standard 500 |
+| `MAX_CONNECTIONS_PER_IP` | gleichzeitige WebSocket-Verbindungen je Adresse, Standard 0 (aus) |
+| `TRUST_PROXY` | `1`, wenn ein Reverse Proxy davorsteht: Adresse des Besuchers aus `X-Forwarded-For` (letzter Eintrag). Ohne das zählen alle Besucher als eine Adresse, `MAX_CONNECTIONS_PER_IP` dann nicht setzen |
 
 | Methode und Pfad | Zweck |
 | --- | --- |
