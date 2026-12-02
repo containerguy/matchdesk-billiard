@@ -21,3 +21,7 @@ services:
       BASE_PATH: ${BASE_PATH:-}
       INTEGRATION_API_KEY: ${INTEGRATION_API_KEY:-}
       INTEGRATION_WEBHOOK_SECRET: ${INTEGRATION_WEBHOOK_SECRET:-}
+      # Schutz vor Überlastung (siehe README): hinter einem Reverse Proxy beide setzen
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      MAX_CONNECTIONS_PER_IP: ${MAX_CONNECTIONS_PER_IP:-}
+      MAX_PLAYERS: ${MAX_PLAYERS:-}
